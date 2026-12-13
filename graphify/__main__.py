@@ -26,6 +26,7 @@ except Exception:
 # Defined once in graphify.paths so the security/callflow path guards honour the
 # same override (#1423).
 from graphify.paths import GRAPHIFY_OUT as _GRAPHIFY_OUT
+from graphify._numpy_compat import exit_on_numpy_cpu_baseline_error
 
 # Install/uninstall subsystem moved to graphify/install.py; re-exported here so
 # `from graphify.__main__ import <name>` keeps working unchanged.
@@ -805,6 +806,7 @@ def _reexec(argv: list[str], env: dict[str, str], windows: bool | None = None) -
     os.execvpe(argv[0], argv, env)
 
 
+@exit_on_numpy_cpu_baseline_error
 def main() -> None:
     """Console entry point. Wraps the CLI so that when a downstream consumer closes
     stdout early, graphify treats it as success instead of crashing with an

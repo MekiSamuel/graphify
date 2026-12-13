@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from graphify._numpy_compat import is_numpy_cpu_baseline_error, numpy_cpu_baseline_message
 # Single source of truth in graphify.paths (#1423); re-exported as _GRAPHIFY_OUT.
 from graphify.paths import (
     GRAPHIFY_OUT as _GRAPHIFY_OUT,
@@ -4476,6 +4477,10 @@ def _rebuild_code_inner(
 
     except Exception as exc:
         print(f"[graphify watch] Rebuild failed: {exc}")
+        if is_numpy_cpu_baseline_error(exc):
+            # `update`, `watch` and the git hooks stop here, so the handler on
+            # the CLI entry point never sees this error: name the fix here too.
+            print(numpy_cpu_baseline_message())
         return False
 
 
