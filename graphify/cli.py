@@ -1182,19 +1182,44 @@ def _enforce_graph_size_cap_or_exit(gp: Path) -> None:
         sys.exit(1)
 
 
+def _read_graph_json_or_exit(gp: Path) -> dict:
+    """Parse graph.json, or print one ``error:`` line and exit 1.
+
+    An interrupted write, leftover git conflict markers or a ``--graph`` that
+    names some other file are ordinary mistakes, not a reason for a traceback.
+    """
+    from graphify.paths import read_graph_json
+
+    try:
+        data = read_graph_json(gp)
+    except OSError as exc:
+        problem = str(exc)
+    except (ValueError, RecursionError) as exc:  # not JSON, or not UTF-8
+        problem = (
+            f"{gp} is not readable JSON ({exc}). "
+            "If it is damaged, delete it and re-run 'graphify extract'."
+        )
+    else:
+        if isinstance(data, dict) and isinstance(data.get("nodes"), list):
+            return data
+        problem = f"{gp} is not a Graphify graph (it has no 'nodes' list)."
+    print(f"error: could not load graph: {problem}", file=sys.stderr)
+    sys.exit(1)
+
+
 def _load_cli_graph(gp: Path):
     """Load graph.json as a directed graph for a node-lookup command, or exit 1.
 
     Directed so stored caller->callee direction survives the load.
     """
     from networkx.readwrite import json_graph
-    from graphify.paths import consumed, read_graph_json
+    from graphify.paths import consumed
 
     if not gp.exists():
         print(f"error: graph file not found: {gp}", file=sys.stderr)
         sys.exit(1)
     _enforce_graph_size_cap_or_exit(gp)
-    raw = read_graph_json(gp)
+    raw = _read_graph_json_or_exit(gp)
     if "links" not in raw and "edges" in raw:
         raw = dict(raw, links=raw["edges"])
     raw = {**raw, "directed": True}
@@ -2809,8 +2834,8 @@ def dispatch_command(cmd: str) -> None:
             print(f"error: graph file not found: {gp}", file=sys.stderr)
             sys.exit(1)
         _enforce_graph_size_cap_or_exit(gp)
-        from graphify.paths import consumed, read_graph_json
-        _raw = read_graph_json(gp)
+        from graphify.paths import consumed
+        _raw = _read_graph_json_or_exit(gp)
         if "links" not in _raw and "edges" in _raw:
             _raw = dict(_raw, links=_raw["edges"])
         # Force directed so the renderer can recover stored caller→callee
@@ -3385,7 +3410,7 @@ def dispatch_command(cmd: str) -> None:
                 "continuing with best-effort visualization",
                 file=sys.stderr,
             )
-        _raw = json.loads(graph_json.read_text(encoding="utf-8"))
+        _raw = _read_graph_json_or_exit(graph_json)
         _directed = bool(_raw.get("directed", False))
         G = build_from_json(_raw, directed=_directed)
         print(f"Graph: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
@@ -4351,7 +4376,7 @@ def dispatch_command(cmd: str) -> None:
             else:
                 print(f"error: {_cap_err}", file=sys.stderr)
                 sys.exit(1)
-        _raw = json.loads(graph_path.read_text(encoding="utf-8"))
+        _raw = _read_graph_json_or_exit(graph_path)
         if "links" not in _raw and "edges" in _raw:
             _raw = dict(_raw, links=_raw["edges"])
         if isinstance(_raw.get("nodes"), list) and isinstance(_raw.get("links"), list):
@@ -4546,7 +4571,11 @@ def dispatch_command(cmd: str) -> None:
                 corpus_words = detect_data.get("total_words")
             except Exception:
                 pass
-        result = run_benchmark(graph_path, corpus_words=corpus_words)
+        try:
+            result = run_benchmark(graph_path, corpus_words=corpus_words)
+        except (OSError, ValueError) as exc:  # what _read_graph raises for a bad path or file
+            print(f"error: could not load graph: {exc}", file=sys.stderr)
+            sys.exit(1)
         print_benchmark(result)
 
     elif cmd == "global":
@@ -6205,6 +6234,7 @@ def dispatch_command(cmd: str) -> None:
             build as _build,
             build_from_json as _build_from_json,
             build_merge as _build_merge,
+            UnreadableGraphError as _UnreadableGraphError,
         )
         from graphify.cluster import cluster as _cluster, score_all as _score_all
         from graphify.export import to_json as _to_json
@@ -6255,6 +6285,12 @@ def dispatch_command(cmd: str) -> None:
                 # nor pruned. Report the refusal instead of a traceback (#2881):
                 # graph.json on disk is untouched, so the old graph is intact.
                 print(f"[graphify extract] {exc}", file=sys.stderr)
+                sys.exit(1)
+            except _UnreadableGraphError as exc:
+                # Same refusal as the --no-cluster path above. Not any
+                # RuntimeError: dedup runs in here too, and its failures do
+                # not mean graph.json is bad.
+                print(f"error: {exc}", file=sys.stderr)
                 sys.exit(1)
         else:
             G = _build([merged], dedup=not no_dedup, dedup_llm_backend=dedup_backend, root=target)

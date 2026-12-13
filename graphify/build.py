@@ -2808,6 +2808,10 @@ def deduplicate_by_label(nodes: list[dict], edges: list[dict]) -> tuple[list[dic
     return deduped_nodes, deduped_edges
 
 
+class UnreadableGraphError(RuntimeError):
+    """The existing graph.json cannot be read or parsed, so nothing was merged over it."""
+
+
 def _read_existing_graph_json(graph_path: Path) -> "dict | None":
     """Parse an existing graph.json for an incremental merge.
 
@@ -2822,7 +2826,7 @@ def _read_existing_graph_json(graph_path: Path) -> "dict | None":
     try:
         return json.loads(graph_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
-        raise RuntimeError(
+        raise UnreadableGraphError(
             f"Cannot read {graph_path} for incremental merge: {exc}. "
             "Delete the file and run a full rebuild."
         ) from exc
