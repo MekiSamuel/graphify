@@ -12,11 +12,13 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from graphify.extractors.base import _read_source_text
 from graphify.file_slice import (
@@ -61,8 +63,34 @@ def _get_tokenizer():
         return None
 
 
-# Cached at import time. None if tiktoken is unavailable; consumers must handle.
-_TOKENIZER = _get_tokenizer()
+# Resolved on first use by `_tokenizer()`, never at import. tiktoken downloads
+# the cl100k_base vocabulary the first time it is requested (tiktoken 0.14 does
+# a `requests.get` with no timeout), and `graphify extract` imports this module
+# even for `--code-only` runs, which never estimate tokens. Building it at import
+# made every local AST build depend on that download: a failed request offline,
+# a stall until the OS connect timeout behind a firewall that drops packets, and
+# an indefinite hang behind a proxy that accepts the connection but never answers.
+# Tests may still patch `_TOKENIZER` with an encoder or None; `_tokenizer()`
+# returns whatever is set and only resolves the sentinel.
+_TOKENIZER_UNRESOLVED: Any = object()
+_TOKENIZER: Any = _TOKENIZER_UNRESOLVED
+_TOKENIZER_LOCK = threading.Lock()
+
+
+def _tokenizer() -> Any:
+    """The tiktoken encoder, or None when tiktoken is unavailable (consumers must
+    handle None). Resolved once, on the first token estimate; a failed load is
+    cached as None rather than retried per file. Thread-safe: concurrent first
+    calls resolve it once, so the download is never attempted twice."""
+    global _TOKENIZER
+    tok = _TOKENIZER
+    if tok is _TOKENIZER_UNRESOLVED:
+        with _TOKENIZER_LOCK:
+            tok = _TOKENIZER
+            if tok is _TOKENIZER_UNRESOLVED:
+                tok = _TOKENIZER = _get_tokenizer()
+    return tok
+
 
 # Anything past Latin Extended (CJK, Devanagari, Cyrillic, Arabic, ...).
 _NON_LATIN_RE = re.compile(r"[^\u0000-ɏ]")
@@ -2392,19 +2420,22 @@ def _estimate_file_tokens(unit: "Path | FileSlice") -> int:
     if isinstance(unit, FileSlice):
         # A slice's size is its char range (already ≤ _FILE_CHAR_CAP). Use the
         # tokenizer on its text when available, else the chars/4 heuristic.
-        if _TOKENIZER is None:
+        tok = _tokenizer()
+        if tok is None:
             return (min(unit.end - unit.start, _FILE_CHAR_CAP) + _PER_FILE_OVERHEAD_CHARS) // _CHARS_PER_TOKEN
         try:
             content = read_slice_text(unit)[:_FILE_CHAR_CAP]
         except OSError:
             return 0
-        return len(_TOKENIZER.encode(content, disallowed_special=())) + (_PER_FILE_OVERHEAD_CHARS // _CHARS_PER_TOKEN)
+        return len(tok.encode(content, disallowed_special=())) + (_PER_FILE_OVERHEAD_CHARS // _CHARS_PER_TOKEN)
 
     path = unit
     # Raster images are not read as text; a vision model bills them at a roughly
     # fixed token cost, so estimate by image count rather than (binary) byte size.
     if _is_vision_image(path):
         return _IMAGE_TOKEN_ESTIMATE
+
+    tok = _tokenizer()
 
     # A PDF's bytes are not what the prompt carries. `_read_files` sends it
     # through `_file_to_text` -> `extract_pdf_text`, so estimating from the file
@@ -2420,7 +2451,7 @@ def _estimate_file_tokens(unit: "Path | FileSlice") -> int:
             content = _pdf_text_for_estimate(path)[:_FILE_CHAR_CAP]
         except Exception:
             return 0
-    elif _TOKENIZER is None:
+    elif tok is None:
         try:
             size = path.stat().st_size
         except OSError:
@@ -2433,9 +2464,9 @@ def _estimate_file_tokens(unit: "Path | FileSlice") -> int:
         except OSError:
             return 0
 
-    if _TOKENIZER is None:
+    if tok is None:
         return (len(content) + _PER_FILE_OVERHEAD_CHARS) // _CHARS_PER_TOKEN
-    return len(_TOKENIZER.encode(content, disallowed_special=())) + (_PER_FILE_OVERHEAD_CHARS // _CHARS_PER_TOKEN)
+    return len(tok.encode(content, disallowed_special=())) + (_PER_FILE_OVERHEAD_CHARS // _CHARS_PER_TOKEN)
 
 
 def _pack_chunks_by_tokens(
