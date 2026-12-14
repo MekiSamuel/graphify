@@ -2095,6 +2095,27 @@ def _clone_repo(
     return dest
 
 
+def _require_folder_or_exit(path: Path, command: str) -> None:
+    """Exit 1 with one clear line unless ``path`` is a folder ``command`` can scan.
+
+    ``update``, ``watch`` and ``extract`` scan a folder and write ``graphify-out/``
+    inside it. Checking only ``exists()`` let a single file through: ``update`` and
+    ``extract`` then crashed creating ``app.py/graphify-out``, and ``watch`` said it
+    was watching but never rebuilt anything.
+    """
+    if path.is_dir():
+        return
+    if path.exists():
+        print(
+            f"error: not a folder: {path} "
+            f"(pass the project folder, e.g. 'graphify {command} .')",
+            file=sys.stderr,
+        )
+    else:
+        print(f"error: path not found: {path}", file=sys.stderr)
+    sys.exit(1)
+
+
 def _reenter_main() -> None:
     from graphify.__main__ import main
     main()
@@ -3336,9 +3357,7 @@ def dispatch_command(cmd: str) -> None:
 
     elif cmd == "watch":
         watch_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(".")
-        if not watch_path.exists():
-            print(f"error: path not found: {watch_path}", file=sys.stderr)
-            sys.exit(1)
+        _require_folder_or_exit(watch_path, "watch")
         from graphify.watch import watch as _watch
 
         try:
@@ -3823,9 +3842,7 @@ def dispatch_command(cmd: str) -> None:
                 watch_path = Path(saved.read_text(encoding="utf-8-sig").strip())
             else:
                 watch_path = Path(".")
-        if not watch_path.exists():
-            print(f"error: path not found: {watch_path}", file=sys.stderr)
-            sys.exit(1)
+        _require_folder_or_exit(watch_path, "update")
         from graphify.watch import _rebuild_code
 
         print(f"Updating code graph in {watch_path} (no LLM needed)...")
@@ -4708,9 +4725,7 @@ def dispatch_command(cmd: str) -> None:
             target = Path(".").resolve()
         else:
             target = Path(sys.argv[2]).resolve()
-            if not target.exists():
-                print(f"error: path not found: {target}", file=sys.stderr)
-                sys.exit(1)
+            _require_folder_or_exit(target, "extract")
 
         backend: str | None = None
         model: str | None = None
@@ -4894,6 +4909,9 @@ def dispatch_command(cmd: str) -> None:
         # so a fresh checkout writes graphify-out/ at the project root, matching
         # the skill.md pipeline.
         out_root = (out_dir.resolve() if out_dir else target)
+        if out_root.exists() and not out_root.is_dir():
+            print(f"error: --out needs a folder, not a file: {out_root}", file=sys.stderr)
+            sys.exit(1)
         graphify_out = out_root / _GRAPHIFY_OUT
         graphify_out.mkdir(parents=True, exist_ok=True)
         # Persist corpus-shaping options so later update/watch/hook rebuilds
