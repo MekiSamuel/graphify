@@ -229,6 +229,20 @@ def test_tree_cli_default_root_succeeds(tmp_path):
     assert '"name":"sub"' in html
 
 
+def test_tree_cli_prints_a_link_any_browser_can_open(tmp_path):
+    """It suggested `xdg-open`, which Windows and macOS don't have, next to a
+    hand-built file:// address that a space, `#` or `%` in the path broke."""
+    project = tmp_path / "C# demo"
+    project.mkdir()
+    out = _write_graph(project, _graph({"pkg/a.py": "func_a"}))
+    r = _run(["tree"], project)
+    assert r.returncode == 0, r.stderr
+    link = (out / "GRAPH_TREE.html").resolve().as_uri()
+    assert "C%23%20demo" in link
+    assert f"open in any browser: {link}" in r.stdout.splitlines()
+    assert "xdg-open" not in r.stdout
+
+
 def test_tree_cli_partial_match_root_succeeds(tmp_path):
     _write_graph(tmp_path, _graph({"pkg/a.py": "func_a", "other/c.py": "func_c"}))
     r = _run(["tree", "--root", "pkg"], tmp_path)

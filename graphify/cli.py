@@ -3949,7 +3949,7 @@ def dispatch_command(cmd: str) -> None:
             sys.exit(1)
         size_kb = out.stat().st_size / 1024
         print(f"wrote {out} ({size_kb:.1f} KB)")
-        print(f"open with: xdg-open {out}  (or file://{out.resolve()})")
+        print(f"open in any browser: {out.resolve().as_uri()}")
         sys.exit(0)
 
     elif cmd == "merge-driver":
