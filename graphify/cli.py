@@ -4037,6 +4037,13 @@ def dispatch_command(cmd: str) -> None:
                 file=sys.stderr,
             )
             sys.exit(1)
+        if out_path.is_dir():
+            print(
+                f"error: --out needs a file, not a folder: {out_path} "
+                f"(e.g. --out {out_path / 'merged-graph.json'})",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         # Each input numbers its own communities from 0, so the merged output
         # carries per-source ids (offset since #3014) that have no relation to
         # the previous MERGED clustering .graphify_labels.json was written

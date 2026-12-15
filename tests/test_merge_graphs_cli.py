@@ -423,6 +423,28 @@ def _write_nodes(p: Path, nodes: list[dict]):
     }))
 
 
+def test_merge_graphs_out_pointing_at_a_folder_keeps_the_folder(tmp_path):
+    # `extract --out` and `clone --out` take a folder, so this is an easy slip. On
+    # Windows the folder was renamed aside, replaced by the merged file, and the
+    # command exited 0; elsewhere it ended in a traceback after the whole merge.
+    a = tmp_path / "r1" / "graphify-out" / "graph.json"
+    b = tmp_path / "r2" / "graphify-out" / "graph.json"
+    _write(a, directed=False, multigraph=False, node_id="x")
+    _write(b, directed=False, multigraph=False, node_id="y")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "notes.md").write_text("KEEP", encoding="utf-8")
+
+    r = _run(["merge-graphs", str(a), str(b), "--out", str(docs)], tmp_path)
+
+    assert r.returncode == 1
+    assert "Traceback" not in r.stderr, r.stderr
+    assert r.stderr.count("error:") == 1
+    assert "error: --out needs a file, not a folder: " in r.stderr
+    assert (docs / "notes.md").read_text(encoding="utf-8") == "KEEP"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["docs", "r1", "r2"]
+
+
 def test_merge_graphs_reports_unified_external_nodes(tmp_path):
     """The merged total is lower than the sum of inputs only because external stubs
     share global bare ids (#2873). The CLI must say so instead of dropping the count silently."""

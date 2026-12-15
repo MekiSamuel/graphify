@@ -227,6 +227,66 @@ def test_os_replace_with_fallback_replaces_a_symlink_destination_in_place(tmp_pa
     assert not src.exists()
 
 
+def test_os_replace_with_fallback_refuses_a_folder(tmp_path, monkeypatch):
+    """Windows reports a folder at dst as WinError 5, the same error as a locked
+    file. The fallback used to rename the whole folder aside to a hidden
+    ``.gfy-replace-bak-*.tmp``, put the new file in its place and return as if
+    all was well."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "notes.md").write_text("KEEP", encoding="utf-8")
+    src = tmp_path / "src.tmp"
+    src.write_text("NEW", encoding="utf-8")
+
+    def refused(a, b):
+        raise PermissionError("simulated WinError 5")
+
+    monkeypatch.setattr(os, "replace", refused)
+    with pytest.raises(IsADirectoryError):
+        os_replace_with_fallback(src, docs)
+
+    assert (docs / "notes.md").read_text(encoding="utf-8") == "KEEP"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["docs", "src.tmp"]
+
+
+def test_os_replace_with_fallback_still_replaces_a_symlink_to_a_folder(
+    requires_symlinks, tmp_path, monkeypatch
+):
+    """Only a real folder is refused. A symlink is replaced in place whatever it
+    points at, as ``os.replace`` does on POSIX, and its target is left alone."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "notes.md").write_text("KEEP", encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(shared, target_is_directory=True)
+    src = tmp_path / "src.tmp"
+    src.write_text("NEW", encoding="utf-8")
+
+    def refused(a, b):
+        raise PermissionError("simulated WinError 5")
+
+    monkeypatch.setattr(os, "replace", refused)
+    os_replace_with_fallback(src, link)
+
+    assert not link.is_symlink()
+    assert link.read_text(encoding="utf-8") == "NEW"
+    assert (shared / "notes.md").read_text(encoding="utf-8") == "KEEP"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["link", "shared"]
+
+
+def test_write_text_atomic_refuses_a_folder_without_leaking_a_temp(tmp_path):
+    """The same, through the public writer and this platform's own ``os.replace``."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "notes.md").write_text("KEEP", encoding="utf-8")
+
+    with pytest.raises(IsADirectoryError):
+        write_text_atomic(docs, "NEW")
+
+    assert (docs / "notes.md").read_text(encoding="utf-8") == "KEEP"
+    assert [p.name for p in tmp_path.iterdir()] == ["docs"]
+
+
 def test_os_replace_with_fallback_restores_destination_on_final_rename_failure(tmp_path, monkeypatch):
     """The fallback removes the existing destination before renaming the new
     content into place; if that final rename then fails for any reason, the

@@ -143,6 +143,9 @@ def os_replace_with_fallback(src: "str | Path", dst: "str | Path") -> None:
     "whatever was there is gone, a plain file replaces it" semantics. If that
     final rename fails, the backup is renamed straight back so a mid-swap
     failure leaves the original in place rather than leaving ``dst`` missing.
+
+    A folder at ``dst`` is refused with ``IsADirectoryError``, as ``os.replace``
+    does on POSIX. A symlink to a folder is still replaced, like any other symlink.
     """
     try:
         os.replace(src, dst)
@@ -152,6 +155,11 @@ def os_replace_with_fallback(src: "str | Path", dst: "str | Path") -> None:
             raise
     import shutil
     dst = os.fspath(dst)
+    # Windows reports a folder at dst as WinError 5 too. It is not a locked file to
+    # work around: the swap below would rename the whole folder aside to a hidden
+    # .gfy-replace-bak-*.tmp, put this one file in its place and report success.
+    if os.path.isdir(dst) and not os.path.islink(dst):
+        raise IsADirectoryError(errno.EISDIR, "destination is a folder", dst)
     if os.path.normcase(os.path.abspath(os.fspath(src))) == os.path.normcase(os.path.abspath(dst)):
         # Replacing a path with itself needs no swap at all; the rename-aside-
         # then-back sequence below would rename src out from under itself via
